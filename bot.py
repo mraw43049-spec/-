@@ -8,6 +8,7 @@ import random
 import re
 import secrets
 import threading
+import time
 import hmac
 import hashlib
 from datetime import datetime, timezone, timedelta
@@ -997,10 +998,203 @@ install_mention_support()
 
 # ---------- عضویت اجباری ----------
 
-REQUIRED_CHANNELS = [
-    (REQUIRED_CHANNEL, REQUIRED_CHANNEL_URL, "📢 عضویت در کانال اصلی"),
-    (REQUIRED_CHANNEL_2, REQUIRED_CHANNEL_2_URL, "🎁 عضویت در کانال هدایا"),
-]
+# ---------- کانال‌های اجباری (قابل مدیریت از پنل پشتیبانی) ----------
+# بار اول، کانال‌های config.py داخل دیتابیس کپی می‌شن؛ از اون به بعد پشتیبانی از /admin → «📢 کانال‌های اجباری»
+# اضافه/حذف می‌کنه و config.py فقط نقش مقدار اولیه رو داره.
+from database import engine as _rc_engine
+
+RC_MAX = 5
+_RC_TTL = 30
+_RC_CACHE = {"t": 0.0, "rows": None}
+
+
+def _rc_defaults():
+    out = []
+    for chat, url, label in (
+        (REQUIRED_CHANNEL, REQUIRED_CHANNEL_URL, "📢 عضویت در کانال اصلی"),
+        (REQUIRED_CHANNEL_2, REQUIRED_CHANNEL_2_URL, "🎁 عضویت در کانال هدایا"),
+    ):
+        if chat:
+            out.append((str(chat), url or "", label))
+    return out
+
+
+def _rc_api_chat(chat):
+    chat = str(chat)
+    return int(chat) if re.fullmatch(r"-?\d+", chat) else chat
+
+
+def rc_init():
+    from sqlalchemy import text as _t
+    try:
+        with _rc_engine.begin() as conn:
+            conn.execute(_t("CREATE TABLE IF NOT EXISTS rc_required_channels (chat TEXT PRIMARY KEY, url TEXT, label TEXT, pos INTEGER)"))
+            conn.execute(_t("CREATE TABLE IF NOT EXISTS rc_flags (skey TEXT PRIMARY KEY, svalue TEXT)"))
+            seeded = conn.execute(_t("SELECT svalue FROM rc_flags WHERE skey = 'seeded'")).first()
+            if not seeded:
+                for i, (chat, url, label) in enumerate(_rc_defaults()):
+                    conn.execute(
+                        _t("INSERT INTO rc_required_channels (chat, url, label, pos) VALUES (:c, :u, :l, :p)"),
+                        {"c": chat, "u": url, "l": label, "p": i},
+                    )
+                conn.execute(_t("INSERT INTO rc_flags (skey, svalue) VALUES ('seeded', '1')"))
+        _RC_CACHE["rows"] = None
+    except Exception:
+        logger.exception("required channels table init failed; using config defaults")
+
+
+def get_required_channels(force=False):
+    """لیست (chat, url, label) کانال‌های اجباری فعلی."""
+    now = time.time()
+    if not force and _RC_CACHE["rows"] is not None and now - _RC_CACHE["t"] < _RC_TTL:
+        return list(_RC_CACHE["rows"])
+    from sqlalchemy import text as _t
+    try:
+        with _rc_engine.connect() as conn:
+            rows = conn.execute(_t("SELECT chat, url, label FROM rc_required_channels ORDER BY pos, chat")).fetchall()
+        result = [(_rc_api_chat(r[0]), r[1] or "", r[2] or "📢 عضویت در کانال") for r in rows]
+    except Exception:
+        logger.exception("could not read required channels; using config defaults")
+        result = [(_rc_api_chat(c), u, l) for c, u, l in _rc_defaults()]
+    _RC_CACHE["rows"] = result
+    _RC_CACHE["t"] = now
+    return list(result)
+
+
+def rc_add(channels):
+    from sqlalchemy import text as _t
+    with _rc_engine.begin() as conn:
+        pos = conn.execute(_t("SELECT COALESCE(MAX(pos), -1) FROM rc_required_channels")).scalar()
+        pos = -1 if pos is None else int(pos)
+        for c in channels:
+            pos += 1
+            conn.execute(
+                _t("INSERT INTO rc_required_channels (chat, url, label, pos) VALUES (:c, :u, :l, :p)"),
+                {"c": str(c["chat"]), "u": c.get("url") or "", "l": c["label"], "p": pos},
+            )
+    _RC_CACHE["rows"] = None
+
+
+def rc_remove(chat):
+    from sqlalchemy import text as _t
+    with _rc_engine.begin() as conn:
+        conn.execute(_t("DELETE FROM rc_required_channels WHERE chat = :c"), {"c": str(chat)})
+    _RC_CACHE["rows"] = None
+
+
+def rc_panel():
+    chans = get_required_channels(force=True)
+    lines = ["📢 کانال‌های اجباری ربات", ""]
+    if chans:
+        lines.append(f"کاربرها باید توی این {len(chans)} کانال عضو باشن تا از ربات استفاده کنن:")
+        lines.append("")
+        for i, (chat, _url, label) in enumerate(chans, 1):
+            lines.append(f"{i}. {label} ({chat})")
+    else:
+        lines.append("⚠️ الان هیچ کانال اجباری‌ای تنظیم نشده؛ همه بدون عضویت می‌تونن از ربات استفاده کنن.")
+    lines += ["", f"حداکثر {RC_MAX} کانال.", "⚠️ ربات باید توی همه‌ی این کانال‌ها ادمین باشه."]
+    rows = [[InlineKeyboardButton(f"🗑 حذف: {label[:28]}", callback_data=f"reqch:del:{chat}")] for chat, _u, label in chans]
+    if len(chans) < RC_MAX:
+        rows.append([InlineKeyboardButton("➕ افزودن کانال", callback_data="reqch:add")])
+    rows.append([InlineKeyboardButton("🔙 پنل مدیریت", callback_data="admin:back")])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def reqch_callback(update, context):
+    q = update.callback_query
+    if not admin_only(q.from_user.id):
+        await q.answer("دسترسی نداری.", show_alert=True)
+        return
+    data = q.data or ""
+    if data in ("admin:reqch", "reqch:home"):
+        if str(context.user_data.get("admin_action", "")).startswith("reqch"):
+            context.user_data.pop("admin_action", None)
+        await q.answer()
+        text, kb = rc_panel()
+        await _edit_or_send(q, text, kb)
+        return
+    if data == "reqch:add":
+        if len(get_required_channels(force=True)) >= RC_MAX:
+            await q.answer(f"حداکثر {RC_MAX} کانال مجازه؛ اول یکی رو حذف کن.", show_alert=True)
+            return
+        context.user_data["admin_action"] = "reqch:add"
+        context.user_data["reqch_panel"] = (q.message.chat_id, q.message.message_id)
+        await q.answer()
+        await _edit_or_send(
+            q,
+            "📢 افزودن کانال اجباری\n\nهر کانال رو توی یک خط بفرست:\n"
+            "• کانال عمومی: @username یا https://t.me/username\n"
+            "• کانال خصوصی: آیدی عددی + لینک دعوت توی یک خط\n"
+            "  مثال: -1001234567890 https://t.me/+AbCdEf\n\n"
+            "⚠️ ربات باید توی کانال ادمین باشه، وگرنه ثبت نمی‌شه.",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 بازگشت", callback_data="reqch:home")]]),
+        )
+        return
+    if data.startswith("reqch:delyes:"):
+        rc_remove(data[len("reqch:delyes:"):])
+        await q.answer("🗑 حذف شد.")
+        text, kb = rc_panel()
+        await _edit_or_send(q, text, kb)
+        return
+    if data.startswith("reqch:del:"):
+        chat = data[len("reqch:del:"):]
+        await q.answer()
+        await _edit_or_send(
+            q,
+            f"🗑 مطمئنی این کانال از لیست اجباری‌ها حذف بشه؟\n\n{chat}",
+            InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ بله، حذف کن", callback_data=f"reqch:delyes:{chat}"),
+                InlineKeyboardButton("↩️ نه", callback_data="reqch:home"),
+            ]]),
+        )
+        return
+    await q.answer()
+
+
+async def reqch_handle_text(update, context, text):
+    msg = update.message
+    ref = context.user_data.get("reqch_panel")
+    wait = await msg.reply_text("⏳ دارم کانال‌ها رو چک می‌کنم...")
+    channels, errors = await gw_parse_channels(context.bot, text)
+    try:
+        await wait.delete()
+    except Exception:
+        pass
+    if errors or not channels:
+        context.user_data["admin_action"] = "reqch:add"
+        await msg.reply_text(
+            ("\n".join(errors) if errors else "❌ هیچ کانال معتبری پیدا نشد.")
+            + "\n\nدوباره بفرست یا توی پنل «🔙 بازگشت» رو بزن.",
+            **reply_kwargs(msg),
+        )
+        return
+    existing = {str(c[0]) for c in get_required_channels(force=True)}
+    new = [c for c in channels if str(c["chat"]) not in existing]
+    if len(existing) + len(new) > RC_MAX:
+        context.user_data["admin_action"] = "reqch:add"
+        await msg.reply_text(
+            f"❌ حداکثر {RC_MAX} کانال مجازه (الان {len(existing)} تا داری). تعداد کمتری بفرست.",
+            **reply_kwargs(msg),
+        )
+        return
+    if new:
+        rc_add([
+            {"chat": c["chat"], "url": c.get("url") or "", "label": f"📢 عضویت در {c.get('title') or c['chat']}"}
+            for c in new
+        ])
+    context.user_data.pop("reqch_panel", None)
+    ptext, kb = rc_panel()
+    note = f"✅ {len(new)} کانال اضافه شد." if new else "ℹ️ همه‌ی این کانال‌ها از قبل توی لیست بودن."
+    sent = False
+    if ref:
+        try:
+            await context.bot.edit_message_text(chat_id=ref[0], message_id=ref[1], text=note + "\n\n" + ptext, reply_markup=kb)
+            sent = True
+        except Exception:
+            pass
+    if not sent:
+        await msg.reply_text(note + "\n\n" + ptext, reply_markup=kb)
+
 
 async def is_member(bot, user_id: int, channel=None) -> bool:
     channel = channel or REQUIRED_CHANNEL
@@ -1013,7 +1207,7 @@ async def is_member(bot, user_id: int, channel=None) -> bool:
 
 
 async def is_member_all(bot, user_id: int) -> bool:
-    for channel, _url, _label in REQUIRED_CHANNELS:
+    for channel, _url, _label in get_required_channels():
         if not channel:
             continue
         if not await is_member(bot, user_id, channel):
@@ -1022,7 +1216,7 @@ async def is_member_all(bot, user_id: int) -> bool:
 
 
 def join_keyboard():
-    rows = [[InlineKeyboardButton(label, url=url)] for channel, url, label in REQUIRED_CHANNELS if channel]
+    rows = [[InlineKeyboardButton(label, url=url)] for channel, url, label in get_required_channels() if channel and url]
     rows.append([InlineKeyboardButton("✅ عضو شدم، بررسی کن", callback_data="check_membership")])
     return InlineKeyboardMarkup(rows)
 
@@ -11238,6 +11432,7 @@ def admin_main_keyboard():
         [InlineKeyboardButton("📊 آمار کلی", callback_data="admin:stats")],
         [InlineKeyboardButton("👥 تعداد کاربران", callback_data="admin:users")],
         [InlineKeyboardButton("📣 پیام همگانی", callback_data="admin:broadcast")],
+        [InlineKeyboardButton("📢 کانال‌های اجباری", callback_data="admin:reqch")],
         [InlineKeyboardButton("🦊 افزودن/کسر روب‌پوینت", callback_data="admin:addpoints")],
         [InlineKeyboardButton("🦉 افزودن/کسر جغد کاربر", callback_data="admin:addowls")],
         [InlineKeyboardButton("⭐ افزودن/کسر ستاره موشک", callback_data="admin:addrkstars")],
@@ -11797,6 +11992,8 @@ async def admin_text(update, context):
         await update.message.reply_text(f"✅ جریمه‌ی کاربر {uid} ({had:,} روب‌پوینت) لغو شد.", **reply_kwargs(update.message))
         await notify_user_private(context.bot, uid, "📢 اطلاعیه پشتیبانی\n\n✅ جریمه‌ی شما توسط پشتیبانی لغو شد و دسترسی‌هات برگشت.")
         return
+    if action == "reqch:add":
+        await reqch_handle_text(update, context, text); return True
     if action == "football_add_match":
         await football_add_match_text(update, context); return True
     if action.startswith("football_reward:"):
@@ -12172,10 +12369,11 @@ async def admin_football_callback(update, context):
                 return
 
             if op == "post":
-                if not REQUIRED_CHANNEL:
-                    await q.answer("کانال اصلی تنظیم نشده.", show_alert=True); return
+                _rc_list = get_required_channels(force=True)
+                if not _rc_list:
+                    await q.answer("کانال اجباری تنظیم نشده.", show_alert=True); return
                 try:
-                    sent = await _football_send_announce(context.bot, REQUIRED_CHANNEL, m)
+                    sent = await _football_send_announce(context.bot, _rc_list[0][0], m)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("football channel post failed: %s", e)
                     await q.answer("❌ ارسال به کانال نشد؛ ربات باید توی کانال ادمین باشه و پیام ذخیره‌شده پاک نشده باشه.", show_alert=True)
@@ -16757,7 +16955,7 @@ async def startup_selfcheck(application):
     if not ADMIN_IDS:
         logger.warning("ADMIN_IDS خالی است؛ پنل ادمین/پشتیبانی و دستورهای پشتیبانی کار نمی‌کنند.")
     if me:
-        for channel, _url, _label in REQUIRED_CHANNELS:
+        for channel, _url, _label in get_required_channels(force=True):
             if not channel: continue
             try:
                 m = await bot.get_chat_member(channel, me.id)
@@ -17219,7 +17417,7 @@ async def gw_create_callback(update, context):
         return
     if action == 'chdef':
         chans = []
-        for chat, url, label in REQUIRED_CHANNELS:
+        for chat, url, label in get_required_channels(force=True):
             if chat:
                 chans.append({'chat': chat, 'url': url or '', 'title': str(chat).lstrip('@')[:40]})
         if not chans:
@@ -18129,6 +18327,7 @@ def _start_miniapp_http_server():
 def main():
     if not BOT_TOKEN: raise RuntimeError('BOT_TOKEN is missing. Add BOT_TOKEN in Railway Variables.')
     init_db()
+    rc_init()
     education_module.mention_hook = user_mention   # اسمِ طراحِ سؤال به‌صورت لینک آبی نمایش داده شود
     # پیش‌فرض کتابخانه فقط ۱ کانکشن هم‌زمان به تلگرام باز می‌کند و آپدیت‌ها را یکی‌یکی
     # (سریالی) پردازش می‌کند؛ همین باعث می‌شد با زیاد شدن گپ‌ها و کاربران، کل ربات کند شود
@@ -18188,6 +18387,7 @@ def main():
     app.add_handler(CallbackQueryHandler(guide_callback,pattern=r"^guide:(main|home|item:\d+)$"))
     app.add_handler(CallbackQueryHandler(admin_callback,pattern=r"^admin:(?:stats|users|broadcast|broadcastgroups|broadcastusers|addpoints|addowls|addrkstars|fineadd|finefree|giftall|giftcode|setlevel|setclaims|eduq|baby|marriage_relation|babyrefresh:\d+|jailmenu|gwcreate|gwmanage|backup|back)$"))
     app.add_handler(CallbackQueryHandler(admin_jailset_callback,pattern=r"^admin:jailset:(?:add|free)$"))
+    app.add_handler(CallbackQueryHandler(reqch_callback,pattern=r"^(?:admin:reqch|reqch:[a-z]+(?::.+)?)$"))
     app.add_handler(CallbackQueryHandler(gw_create_callback,pattern=r"^gwc:(?:home|cancel|create|chdef|opt:[a-z]+|set:[a-z]+:[A-Za-z0-9]+)$"))
     app.add_handler(CallbackQueryHandler(gw_admin_callback,pattern=r"^gwa:(?:list|(?:view|top|toggletop|draw|drawyes|cancel|cancelyes|postch|bc):\d+(?::\d+)?|(?:bcc|bcgo):\d+:[gua]|user:\d+:\d+:\d+)$"))
     app.add_handler(CallbackQueryHandler(gw_user_callback,pattern=r"^gwu:(?:(?:check|me|top):\d+|ans:\d+:-?\d+)$"))
