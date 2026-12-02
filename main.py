@@ -287,7 +287,36 @@ def _load_admin_ids():
         return {int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if x.lstrip("-").isdigit()}
 
 
-REQUIRED_CHANNELS = _load_required_channels()
+_RC_DEFAULTS = _load_required_channels()
+_RC_CACHE = {"t": 0.0, "rows": None, "sig": None}
+
+
+def get_required_channels(force: bool = False):
+    """کانال‌های اجباری از همون جدولی که پنل ادمین بات (📢 کانال‌های اجباری) ویرایش می‌کنه؛ هر ۱۵ ثانیه تازه می‌شه."""
+    now = time.time()
+    if not force and _RC_CACHE["rows"] is not None and now - _RC_CACHE["t"] < 15:
+        return _RC_CACHE["rows"]
+    try:
+        with engine.connect() as conn:
+            res = conn.execute(text("SELECT chat, url, label FROM rc_required_channels ORDER BY pos, chat")).fetchall()
+        rows = []
+        for ch, url, label in res:
+            ch = str(ch or "").strip()
+            if not ch:
+                continue
+            url = str(url or "").strip()
+            if not url and ch.startswith("@"):
+                url = "https://t.me/" + ch[1:]
+            rows.append({"chat": ch, "url": url, "label": label or "📢 عضویت در کانال"})
+    except Exception:  # noqa: BLE001  (جدول هنوز ساخته نشده → پیش‌فرض‌های config)
+        rows = list(_RC_DEFAULTS)
+    sig = tuple(r["chat"] for r in rows)
+    if _RC_CACHE["sig"] is not None and _RC_CACHE["sig"] != sig:
+        _member_cache.clear()      # لیست عوض شده → همه دوباره چک بشن
+    _RC_CACHE.update(t=now, rows=rows, sig=sig)
+    return rows
+
+
 ADMIN_ID_SET = _load_admin_ids()
 
 def _all_admin_ids() -> set[int]:
@@ -306,8 +335,6 @@ def _all_admin_ids() -> set[int]:
 
 def _is_admin_id(uid: int) -> bool:
     return int(uid) in _all_admin_ids()
-if not REQUIRED_CHANNELS:
-    print("[miniapp] WARNING: هیچ کانال اجباری‌ای پیدا نشد (REQUIRED_CHANNEL خالیه)؛ عضویت چک نمی‌شه!")
 
 _TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 _tg_http = httpx.Client(timeout=8, limits=httpx.Limits(max_connections=30, max_keepalive_connections=10))
@@ -338,7 +365,8 @@ def _is_member_of(channel: str, uid: int):
 
 def membership_ok(uid: int, force: bool = False) -> bool:
     uid = int(uid)
-    if uid in ADMIN_ID_SET or not REQUIRED_CHANNELS:
+    channels = get_required_channels(force=force)
+    if uid in ADMIN_ID_SET or not channels:
         return True
     now = time.time()
     hit = _member_cache.get(uid)
@@ -349,7 +377,7 @@ def membership_ok(uid: int, force: bool = False) -> bool:
         if hit and not force and time.time() - hit[0] < (_MEMBER_OK_TTL if hit[1] else _MEMBER_NO_TTL):
             return hit[1]
         ok, errored = True, False
-        for ch in REQUIRED_CHANNELS:
+        for ch in channels:
             res = _is_member_of(ch["chat"], uid)
             if res is None:
                 errored = True
@@ -372,7 +400,7 @@ def _not_member_detail():
     return {
         "code": "not_member",
         "message": "برای استفاده از مینی‌اپ اول باید عضو کانال‌های ربات بشی.",
-        "channels": [{"label": c["label"], "url": c["url"]} for c in REQUIRED_CHANNELS],
+        "channels": [{"label": c["label"], "url": c["url"]} for c in get_required_channels()],
     }
 
 
@@ -585,7 +613,7 @@ def api_store_set_price(body: StorePriceIn, tg_user: dict = Depends(current_tele
 @app.get("/api/membership")
 def api_membership(tg_user: dict = Depends(current_telegram_user_raw)):
     ok = membership_ok(tg_user["id"], force=True)
-    return {"ok": ok, "channels": [{"label": c["label"], "url": c["url"]} for c in REQUIRED_CHANNELS]}
+    return {"ok": ok, "channels": [{"label": c["label"], "url": c["url"]} for c in get_required_channels()]}
 
 
 def display_name(u: User) -> str:
