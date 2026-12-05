@@ -52,6 +52,21 @@ def InlineKeyboardButton(text, *args, **kwargs):
             kwargs['style'] = 'primary'
     return _TelegramInlineKeyboardButton(text, *args, **kwargs)
 
+# جلوگیری از قفل شدن کل ربات: اگه ردیفی از دیتابیس قفل باشه، حداکثر ۳ ثانیه صبر کن و بعد خطا بده.
+from sqlalchemy import event as _sa_event
+from sqlalchemy.pool import Pool as _SAPool
+
+
+@_sa_event.listens_for(_SAPool, "connect")
+def _set_lock_timeout(dbapi_connection, connection_record):
+    if "psycopg" not in type(dbapi_connection).__module__:
+        return  # فقط PostgreSQL
+    cursor = dbapi_connection.cursor()
+    cursor.execute("SET lock_timeout = '3s'")
+    cursor.close()
+    dbapi_connection.commit()
+
+
 from config import (
     ADMIN_IDS, BOT_TOKEN, CLAIM_COOLDOWN_SECONDS, CLAIM_KEYWORD, REFERRAL_REWARD,
     CLAIM_POINTS_MAX, CLAIM_POINTS_MIN, REQUIRED_CHANNEL, REQUIRED_CHANNEL_URL,
@@ -159,6 +174,7 @@ def factory_market_roll_price(ceiling):
     return lo + int(span * random.uniform(0.70, 1.0))   # ۲۲٪: قیمت بالا
 
 logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # توکن توی لاگ چاپ نشه
 logger = logging.getLogger(__name__)
 
 FOX_UNLOCK_LEVEL = 3
