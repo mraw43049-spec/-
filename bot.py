@@ -13,7 +13,7 @@ import hmac
 import hashlib
 from datetime import datetime, timezone, timedelta
 
-from telegram import InlineKeyboardButton as _TelegramInlineKeyboardButton, InlineKeyboardMarkup, Update, InputFile, InputMediaPhoto, MessageEntity, User as TgUser, BotCommand, BotCommandScopeAllPrivateChats, MenuButtonCommands, WebAppInfo
+from telegram import InlineKeyboardButton as _TelegramInlineKeyboardButton, InlineKeyboardMarkup, Update, InputFile, InputMediaPhoto, MessageEntity, User as TgUser, BotCommand, BotCommandScopeAllPrivateChats, MenuButtonWebApp, WebAppInfo
 from telegram.error import RetryAfter, Forbidden, BadRequest, TimedOut, NetworkError, Conflict
 from telegram.ext import (
     ApplicationBuilder, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ChatMemberHandler,
@@ -2507,6 +2507,32 @@ def miniapp_button(view=None, text="🚀 ورود به مینی اپ"):
     url = miniapp_url(view)
     return InlineKeyboardButton(text, web_app=WebAppInfo(url=url)) if url else None
 
+# منوهای پیوی که معادلشان در مینی‌اپ هست؛ به‌جای پنل داخل بات، دکمهٔ مینی‌اپ نمایش داده می‌شود.
+PRIVATE_MINIAPP_MENU_RE = re.compile(
+    r"^\s*(?:"
+    r"/(?:fox|pets?|shop|leaderboard|games)(?:@\w+)?"
+    r"|/?(?:🦊 )?(?:روباه(?: روباه)?|روبی|روباهیو)"
+    r"|/?(?:پت|پتم|پت من|پت‌ها|حیوان|حیوون)"
+    r"|/?(?:🎁 )?(?:شاپ|فروشگاه) روبی"
+    r"|/?(?:لیدربرد|لیدر برد|[Ll]eaderboard)"
+    r"|/?(?:🎡 )?(?:گردونه|چرخ شانس|چرخ)"
+    r"|/?(?:🏦 )?بانک(?: روبی)?"
+    r"|/?کازینو(?: روبی)?"
+    r")\s*$"
+)
+
+
+async def private_miniapp_menu_gate(update, context):
+    button = miniapp_button()
+    if not button:
+        return  # بدون آدرس مینی‌اپ، همان منوهای قبلی کار می‌کنند
+    await update.message.reply_text(
+        "این بخش داخل مینی‌اپه 👇",
+        reply_markup=InlineKeyboardMarkup([[button]]),
+    )
+    raise ApplicationHandlerStop
+
+
 def welcome_text():
     return (
         "به دنیای روباهیو خوش اومدی 🦊\n\n"
@@ -2522,7 +2548,7 @@ def welcome_text():
         "• گردونه‌ی شانس روزانه و جدول امتیازات\n\n"
         f"⚠️ نکته: من فقط توی گروه‌های بالای {MIN_GROUP_MEMBERS} نفر مستقر می‌شم؛ "
         "اگه گروهت کوچیک‌تر باشه خودم به‌آرومی از گروه خارج می‌شم.\n\n"
-        "برای شروع، منو به گروهت اضافه کن یا از راهنمای کامل استفاده کن 👇"
+        "برای شروع، منو به گروهت اضافه کن یا وارد مینی‌اپ شو 👇\n📖 راهنمای کامل: /help"
     )
 
 
@@ -2533,7 +2559,7 @@ def welcome_keyboard(context):
         rows.append([InlineKeyboardButton("➕ افزودن من به گروه", url=f"https://t.me/{username}?startgroup=true")])
     wb = miniapp_button(text="🚀 ورود به مینی اپ")
     if wb: rows.append([wb])
-    rows.append([InlineKeyboardButton("📖 راهنمای کامل ❓", callback_data="guide:main")])
+    else: rows.append([InlineKeyboardButton("📖 راهنمای کامل ❓", callback_data="guide:main")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -16982,29 +17008,25 @@ async def startup_selfcheck(application):
 
 
 async def post_init(application):
-    """منوی دستورهای کنار کادر پیام را مثل منوی ربات‌های تلگرام فعال می‌کند."""
+    """راه‌اندازی اولیه و تنظیم دکمهٔ مینی‌اپ کنار کادر پیام."""
     await startup_selfcheck(application)
     try: await selfbot.start_all(application)
     except Exception as exc: logger.warning("selfbot start_all failed: %s", exc)
-    # فقط دستورهای درخواستی کاربر در منوی سه‌خطی نمایش داده می‌شوند.
-    commands = [
-        BotCommand("start", "شروع بازی"),
-        BotCommand("help", "راهنمای کامل بازی"),
-        BotCommand("shop", "فروشگاه"),
-        BotCommand("referral", "رفرال جمع کن"),
-        BotCommand("fox", "پنل روباه"),
-        BotCommand("giveaway", "قرعه‌کشی"),
-        BotCommand("account_recovery", "بازیابی اکانت"),
-    ]
+    # منوی دستورها حذف شده؛ دکمهٔ کنار کادر پیام مستقیم مینی‌اپ را باز می‌کند.
+    # خود دستورها (/start و ...) همچنان با تایپ کردن کار می‌کنند.
+    url = miniapp_url()
+    if not url.startswith("https://"):
+        logger.warning("MINI_APP_URL is missing or not https; menu button left unchanged")
+        return
     try:
-        # ثبت در حالت پیش‌فرض و همچنین برای همهٔ چت‌های خصوصی؛
-        # این کار باعث می‌شود دکمهٔ «منو» در پی‌وی کاربران نمایش داده شود.
-        await application.bot.set_my_commands(commands)
-        await application.bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
-        await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
-        logger.info("Telegram command menu configured successfully")
+        await application.bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="مینی اپ", web_app=WebAppInfo(url=url))
+        )
+        await application.bot.delete_my_commands()
+        await application.bot.delete_my_commands(scope=BotCommandScopeAllPrivateChats())
+        logger.info("Mini app menu button configured: %s", url)
     except Exception as exc:
-        logger.exception("Could not configure Telegram command menu: %s", exc)
+        logger.exception("Could not configure mini app menu button: %s", exc)
 
 
 # ======================================================================
@@ -18523,6 +18545,9 @@ def main():
     app.add_error_handler(on_error)
     selfbot.register(app, ADMIN_IDS)
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.ChatType.PRIVATE & filters.Regex(SERVER_CAL_RE), server_calendar_handler), group=-12)
+    app.add_handler(MessageHandler(
+        filters.UpdateType.MESSAGE & filters.ChatType.PRIVATE & filters.Regex(PRIVATE_MINIAPP_MENU_RE),
+        private_miniapp_menu_gate), group=-5)
     app.add_handler(CommandHandler("start",start_command))
     app.add_handler(CommandHandler("help",help_command))
     app.add_handler(CommandHandler("shop",gift_shop_command))
