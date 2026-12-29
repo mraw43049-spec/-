@@ -22,7 +22,7 @@ sys.path.insert(0, str(BASE_DIR))
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, text, Table, MetaData, Column, Integer, String, BigInteger, Text, select, update
 import httpx
@@ -78,6 +78,41 @@ def _startup_warm():
 # ---------------------------------------------------------------------------
 # صفحات وب مینی‌اپ
 # ---------------------------------------------------------------------------
+# تم زمستونی مینی‌اپ؛ برای خاموش کردن، WINTER_THEME=0 بگذارید.
+WINTER_SNIPPET = """
+<style>
+html{background-color:#0b1d33}
+body{background-image:radial-gradient(ellipse at top,rgba(120,180,255,.28),transparent 65%)!important}
+#winter-snow{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483646}
+#winter-lights{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;pointer-events:none;z-index:2147483647;
+display:flex;justify-content:space-around;font-size:9px;line-height:1}
+#winter-lights i{width:7px;height:10px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;animation:wl 1.6s infinite alternate}
+#winter-lights i:nth-child(3n+1){color:#ff4d4d}#winter-lights i:nth-child(3n+2){color:#3ddc84}#winter-lights i:nth-child(3n){color:#ffd54a}
+#winter-lights i:nth-child(even){animation-delay:.8s}
+@keyframes wl{to{opacity:.35}}
+@media (prefers-reduced-motion:reduce){#winter-snow{display:none}#winter-lights i{animation:none}}
+</style>
+<div id="winter-lights" aria-hidden="true"></div><canvas id="winter-snow" aria-hidden="true"></canvas>
+<script>
+(function(){
+  document.getElementById('winter-lights').innerHTML='<i></i>'.repeat(15);
+  var c=document.getElementById('winter-snow'),x=c.getContext('2d'),f=[];
+  function size(){c.width=innerWidth;c.height=innerHeight}
+  addEventListener('resize',size);size();
+  for(var i=0;i<55;i++)f.push({x:Math.random(),y:Math.random(),r:1+Math.random()*2.2,s:.0006+Math.random()*.0012,p:Math.random()*6});
+  (function draw(){
+    x.clearRect(0,0,c.width,c.height);x.fillStyle='rgba(255,255,255,.75)';
+    f.forEach(function(o){
+      o.y=(o.y+o.s)%1;o.p+=.01;
+      x.beginPath();x.arc(o.x*c.width+Math.sin(o.p)*12,o.y*c.height,o.r,0,7);x.fill();
+    });
+    requestAnimationFrame(draw);
+  })();
+})();
+</script>
+"""
+
+
 @app.get("/", include_in_schema=False)
 @app.get("/miniapp", include_in_schema=False)
 @app.get("/lobby", include_in_schema=False)
@@ -86,7 +121,13 @@ def miniapp_home():
     page = BASE_DIR / "index.html"
     if not page.is_file():
         raise HTTPException(status_code=500, detail="فایل index.html در کنار main.py پیدا نشد.")
-    return FileResponse(page, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+    headers = {"Cache-Control": "no-cache"}
+    if os.getenv("WINTER_THEME", "1") == "0":
+        return FileResponse(page, media_type="text/html; charset=utf-8", headers=headers)
+    html = page.read_text(encoding="utf-8")
+    head, tag, tail = html.rpartition("</body>")
+    html = head + WINTER_SNIPPET + tag + tail if tag else html + WINTER_SNIPPET
+    return HTMLResponse(html, headers=headers)
 
 @app.get("/health", include_in_schema=False)
 def health_check():

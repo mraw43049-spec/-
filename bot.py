@@ -19,6 +19,8 @@ from telegram.ext import (
     ApplicationBuilder, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ChatMemberHandler,
     ContextTypes, MessageHandler, filters, ExtBot
 )
+from winter import install_winter_theme
+install_winter_theme()
 from telegram.request import HTTPXRequest
 from telegram import LabeledPrice
 from telegram.ext import PreCheckoutQueryHandler
@@ -1595,7 +1597,7 @@ def fox_sick_view(user, note=''):
         return (txt, InlineKeyboardMarkup([[InlineKeyboardButton(f"{info['emoji']} دادن {info['name']}", callback_data=f"foxsick:dose:{uid}")]]))
     # rest
     remaining = max(0, int((aware(user.fox_sick_rest_until) - now_utc()).total_seconds())) if user.fox_sick_rest_until else 0
-    return (f"{note}💤 روباهت خوابیده؛ {format_duration(remaining)} دیگه خودش خوب می‌شه.",
+    return (f"{note}💤❄️ روباهت کنار شومینه خوابیده؛ {format_duration(remaining)} دیگه خودش خوب می‌شه.",
             InlineKeyboardMarkup([[InlineKeyboardButton("🔄 بررسی", callback_data=f"foxsick:back:{uid}")]]))
 
 
@@ -1812,7 +1814,7 @@ async def fox_sickness_button(update, context):
             info = FOX_TREATMENTS[t]
             nxt = aware(user.fox_sick_next_dose_at)
             if nxt and now < nxt:
-                await q.answer(f"⏳ {format_duration(int((nxt - now).total_seconds()))} دیگه صبر کن تا بتونی دوباره بدی.", show_alert=True); return
+                await q.answer(f"🧣 هنوز داره گرم می‌شه! {format_duration(int((nxt - now).total_seconds()))} دیگه دوباره می‌تونی بدی.", show_alert=True); return
             user.fox_sick_doses_given = int(user.fox_sick_doses_given or 0) + 1
             user.fox_sick_next_dose_at = now + timedelta(seconds=info['interval'])
             if user.fox_sick_doses_given >= info['doses']:
@@ -2503,7 +2505,7 @@ MINI_APP_URL = os.environ.get("MINI_APP_URL", "https://web-production-a8598.up.r
 def miniapp_url(view=None):
     return MINI_APP_URL + (("?view=" + view) if view else "") if MINI_APP_URL else ""
 
-def miniapp_button(view=None, text="🚀 ورود به مینی اپ"):
+def miniapp_button(view=None, text="🎄 ورود به مینی اپ"):
     url = miniapp_url(view)
     return InlineKeyboardButton(text, web_app=WebAppInfo(url=url)) if url else None
 
@@ -2527,7 +2529,7 @@ async def private_miniapp_menu_gate(update, context):
     if not button:
         return  # بدون آدرس مینی‌اپ، همان منوهای قبلی کار می‌کنند
     await update.message.reply_text(
-        "این بخش داخل مینی‌اپه 👇",
+        "❄️ این بخش داخل مینی‌اپه، بیا کنار شومینه 👇",
         reply_markup=InlineKeyboardMarkup([[button]]),
     )
     raise ApplicationHandlerStop
@@ -2535,7 +2537,7 @@ async def private_miniapp_menu_gate(update, context):
 
 def welcome_text():
     return (
-        "به دنیای روباهیو خوش اومدی 🦊\n\n"
+        "🎄❄️ کریسمس مبارک! به دنیای زمستونی روباهیو خوش اومدی 🦊🎅\n\n"
         "من یه روباه بازیگوشم که میام توی گروهت زندگی می‌کنم؛ "
         "بچه‌های گروه با نوشتن «روب روب» بهم غذا می‌دن، روب‌پوینت جمع می‌کنن، "
         "می‌رن شکار، بازی‌های گروهی راه می‌ندازن و برای رتبه‌ی اول توی لیدربرد رقابت می‌کنن.\n\n"
@@ -2548,7 +2550,7 @@ def welcome_text():
         "• گردونه‌ی شانس روزانه و جدول امتیازات\n\n"
         f"⚠️ نکته: من فقط توی گروه‌های بالای {MIN_GROUP_MEMBERS} نفر مستقر می‌شم؛ "
         "اگه گروهت کوچیک‌تر باشه خودم به‌آرومی از گروه خارج می‌شم.\n\n"
-        "برای شروع، منو به گروهت اضافه کن یا وارد مینی‌اپ شو 👇\n📖 راهنمای کامل: /help"
+        "☃️ برای شروع، منو به گروهت اضافه کن یا وارد مینی‌اپ شو 👇\n📖 راهنمای کامل: /help"
     )
 
 
@@ -2557,7 +2559,7 @@ def welcome_keyboard(context):
     username = getattr(context.bot, "username", None)
     if username:
         rows.append([InlineKeyboardButton("➕ افزودن من به گروه", url=f"https://t.me/{username}?startgroup=true")])
-    wb = miniapp_button(text="🚀 ورود به مینی اپ")
+    wb = miniapp_button(text="🎄 ورود به مینی اپ")
     if wb: rows.append([wb])
     else: rows.append([InlineKeyboardButton("📖 راهنمای کامل ❓", callback_data="guide:main")])
     return InlineKeyboardMarkup(rows)
@@ -3524,7 +3526,7 @@ async def casino_game_select(q, context, key, owner_id):
     finally: session.close()
     if remaining>0:
         cd_secs = CASINO_COOLDOWN_SECONDS if key.startswith('cz_') else RUBY_COOLDOWN_SECONDS
-        await q.answer(f"⏳ هر {cd_secs} ثانیه فقط یک‌بار می‌تونی بازی بسازی/وارد بشی. {remaining} ثانیه دیگه صبر کن.",show_alert=True); return
+        await q.answer(f"🥶 دستات یخ زده! هر {cd_secs} ثانیه فقط یک‌بار می‌تونی بازی بسازی/وارد بشی. {remaining} ثانیه دیگه صبر کن.",show_alert=True); return
     await q.answer()
     chat_id=q.message.chat_id; message_id=q.message.message_id
     state={'key':key,'owner_id':owner_id,'chat_id':chat_id,'message_id':message_id,'amount':None,'count':None,'awaiting':None}
@@ -3763,7 +3765,7 @@ async def plinko_play(q, context, owner_id, st, from_result=False):
                 await q.answer(f"⏰ سهمیهٔ امروز حالت «{mode['title']}» تموم شده ({mode['daily_limit']} بار). فردا دوباره بیا.", show_alert=True); return
             wait_left = plinko_core.cooldown_left(session, uid)
             if wait_left > 0:
-                await q.answer(f"⏳ بعد از هر بازی پلینکو باید صبر کنی؛ {wait_left} ثانیه‌ی دیگه می‌تونی دوباره بازی کنی.", show_alert=True); return
+                await q.answer(f"🥶 توپ پلینکو یخ زده؛ {wait_left} ثانیه‌ی دیگه می‌تونی دوباره بازی کنی.", show_alert=True); return
             if int(user.fox_points or 0) < amount:
                 await q.answer(f"❌ روب‌پوینت کافی نداری. موجودی: {int(user.fox_points or 0):,}", show_alert=True); return
             path, slot = plinko_core.roll()
@@ -4039,7 +4041,7 @@ async def rocket_play(q, context, owner_id, st, from_result=False):
         await q.answer("⏳ موشک قبلی هنوز در حال پروازه.", show_alert=True); return
     _wait_left = float(_RKT_NEXT.get(uid, 0)) - _rkt_time.time()
     if _wait_left > 0:
-        await q.answer(f"⏳ {int(_wait_left) + 1} ثانیه‌ی دیگه می‌تونی دوباره پرتاب کنی.", show_alert=True); return
+        await q.answer(f"🚀❄️ موتور موشک یخ زده! {int(_wait_left) + 1} ثانیه‌ی دیگه می‌تونی دوباره پرتاب کنی.", show_alert=True); return
     _RKT_BUSY.add(uid)
     try:
         amount, target = int(st['amount']), round(float(st['target']), 2)
@@ -4239,7 +4241,7 @@ async def ruby_create_table(update,context):
         user=get_or_create_user(session,q.from_user)
         remaining=ruby_cooldown_remaining(user, key)
         if remaining>0:
-            await q.answer(f"⏳ {remaining} ثانیه دیگه صبر کن تا بتونی دوباره بازی روبی بسازی.",show_alert=True); return
+            await q.answer(f"🥶 دستات یخ زده! {remaining} ثانیه دیگه صبر کن تا بتونی دوباره بازی روبی بسازی.",show_alert=True); return
         if amount>0 and (user.fox_points or 0)<amount:
             await q.answer("❌ روب‌پوینت کافی نداری.",show_alert=True); return
         if amount>0:
@@ -4302,7 +4304,7 @@ async def ruby_dice_bet_select(update, context):
         user = get_or_create_user(session, q.from_user)
         remaining = ruby_cooldown_remaining(user, key)
         if remaining > 0:
-            await q.answer(f"⏳ {remaining} ثانیه دیگه صبر کن تا بتونی دوباره بازی روبی بسازی.", show_alert=True); return
+            await q.answer(f"🥶 دستات یخ زده! {remaining} ثانیه دیگه صبر کن تا بتونی دوباره بازی روبی بسازی.", show_alert=True); return
         if amount > 0 and (user.fox_points or 0) < amount:
             await q.answer("❌ روب‌پوینت کافی نداری.", show_alert=True); return
         if amount > 0:
@@ -4390,7 +4392,7 @@ async def ruby_join_table(update,context):
         joiner=get_or_create_user(session,q.from_user)
         remaining=ruby_cooldown_remaining(joiner, t.game_type)
         if remaining>0:
-            await q.answer(f"⏳ {remaining} ثانیه دیگه صبر کن تا بتونی دوباره وارد بازی روبی بشی.",show_alert=True); return
+            await q.answer(f"🥶 دستات یخ زده! {remaining} ثانیه دیگه صبر کن تا بتونی دوباره وارد بازی روبی بشی.",show_alert=True); return
         if t.entry_amount>0 and (joiner.fox_points or 0)<t.entry_amount:
             await q.answer(f"❌ برای ورود {t.entry_amount:,} روب‌پوینت لازم داری.",show_alert=True); return
         if t.entry_amount>0:
@@ -5236,7 +5238,7 @@ async def wheel_command(update, context):
             if remaining > 0:
                 await update.message.reply_text(
                     "🐾 حالا روب روب کن؛ برای گردونه هنوز زوده عزیزم🐾\n\n"
-                    f"⏱ زمان گردونه بعدی: {format_duration(remaining)} دیگر",
+                    f"❄️ گردونه یخ زده! یخش باز می‌شه تا: {format_duration(remaining)} دیگر",
                     **reply_kwargs(update.message)
                 )
                 return
@@ -5692,7 +5694,7 @@ def user_has_baby(session, uid):
 async def handle_hunt_request(q, session, user, context):
     remaining = seconds_left(user.last_hunt_at, HUNT_COOLDOWN)
     if remaining:
-        await q.answer(f"⏳ شکار بعدی: {format_duration(remaining)} دیگر.", show_alert=True)
+        await q.answer(f"🌨 کولاکه! {format_duration(remaining)} دیگه هوا صاف می‌شه و می‌تونی بری شکار.", show_alert=True)
         return
     emoji = random.choice(list(HUNT_ITEMS.keys()))
     item = HUNT_ITEMS[emoji]
@@ -5733,7 +5735,7 @@ async def hunt_command(update, context):
                     "استفاده از مرگِ موش🕸", callback_data=f"ratkiller:use:{user.telegram_id}"
                 )]])
             await update.message.reply_text(
-                f"⏳ شکار بعدی {format_duration(remaining)} دیگر فعال می‌شود.",
+                f"🌨 جنگل رو کولاک گرفته! {format_duration(remaining)} دیگه هوا صاف می‌شه و می‌تونی بری شکار.",
                 reply_markup=kb, **reply_kwargs(update.message)
             )
             return
@@ -6080,7 +6082,7 @@ async def fridge_button(update, context):
                 await q.answer("🍖 این آیتم قبلاً پخته شده.", show_alert=True)
             elif hunt.cooking_started_at:
                 remaining = fridge_cook_remaining(hunt)
-                await q.answer(f"🔥 در حال پخت است. {format_duration(remaining)} مانده.", show_alert=True)
+                await q.answer(f"🔥 کنار شومینه در حال پخته. {format_duration(remaining)} مانده.", show_alert=True)
             else:
                 hunt.cooking_started_at = now_utc()
                 session.commit()
@@ -6270,7 +6272,7 @@ async def collect_fox_points(update,context):
         claim_cooldown = city_claim_cooldown(session, chat.id if chat else None)
         left=seconds_left(user.last_fox_claim_at,claim_cooldown)
         if left:
-            await update.message.reply_text(f"⏳ دریافت بعدی روب‌پوینت: {format_duration(left)} دیگر.",**reply_kwargs(update.message));return
+            await update.message.reply_text(f"❄️☃️ روباهت زیر برف گیر کرده! {format_duration(left)} دیگه برفا رو کنار می‌زنه و می‌تونی دوباره «روب روب» کنی.",**reply_kwargs(update.message));return
         earned=random.randint(CLAIM_POINTS_MIN,CLAIM_POINTS_MAX)
         old_level=user.level
         user.fox_points+=earned;user.fox_total_earned+=earned;user.fox_claim_count=(user.fox_claim_count or 0)+1;user.last_fox_claim_at=now_utc()
@@ -6278,7 +6280,7 @@ async def collect_fox_points(update,context):
         rewards=apply_level_rewards(session,user,old_level,user.level)
         if chat: bump_city_stat(session, chat.id, chat.title, city_claim_total=1)
         session.commit()
-        text=f"🦊 +{earned:,} روب‌پوینت دریافت کردی!\n💰 موجودی روب‌پوینت: {user.fox_points:,}\n🐾 روب روب‌ها: {user.fox_claim_count:,}\n⏱ دریافت بعدی: {format_duration(claim_cooldown)} دیگر"
+        text=f"🎁 از زیر برف +{earned:,} روب‌پوینت دریافت کردی!\n💰 موجودی روب‌پوینت: {user.fox_points:,}\n🐾 روب روب‌ها: {user.fox_claim_count:,}\n☃️ روب روب بعدی: {format_duration(claim_cooldown)} دیگه"
         if user.level>old_level: text += "\n\n"+level_up_message(old_level,user.level,rewards)
         await update.message.reply_text(text,**reply_kwargs(update.message))
     finally:session.close()
@@ -7974,7 +7976,7 @@ async def owl_answer_button(update, context):
             f"{actor} +1جغد را به دام انداخت🕸🦉\n"
             f"مجموع جغد ها: {total_owls:,}\n"
             f"تعداد {daily_count}/{OWL_DAILY_LIMIT}\n"
-            f"تا جغد بعدی {minutes} دقیقه و {seconds} ثانیه دیگر..."
+            f"🦉❄️ جغد توی برف گیر کرده؛ می‌رسه تا {minutes} دقیقه و {seconds} ثانیه دیگر..."
         )
     finally:
         session.close()
@@ -8026,7 +8028,7 @@ async def owl_command(update, context):
     await update.message.reply_text(
         "🦉 هر ۲ ساعت یک جغد مرموز و پیر تو گپ پیدا می‌شه؛ هر کی سریع‌تر گزینه‌ی درستِ جواب جمع رو بزنه، می‌بردش.\n\n"
         f"🦉 جغدهای شکارشده توسط تو امروز: {caught_today}/{OWL_DAILY_LIMIT}\n"
-        f"⏳ تا جغد بعدی: {minutes} دقیقه و {seconds} ثانیه",
+        f"🦉❄️ جغد توی برف گیر کرده؛ می‌رسه تا: {minutes} دقیقه و {seconds} ثانیه",
         reply_markup=kb, **reply_kwargs(update.message)
     )
 
@@ -8489,7 +8491,7 @@ async def bank_transfer_confirm(update, context):
             await q.answer("❌ حساب مبدأ یا مقصد نامعتبر است.",show_alert=True); return
         left=seconds_left(account.last_card_transfer_at, BANK_CARD_TRANSFER_COOLDOWN)
         if left:
-            await q.answer(f"⏳ کارت به کارت بعدی {format_duration(left)} دیگر فعال می‌شود.",show_alert=True); return
+            await q.answer(f"❄️ کارت‌خوان یخ زده! {format_duration(left)} دیگه دوباره کار می‌کنه.",show_alert=True); return
         if account.balance<total:
             await q.answer("❌ موجودی بانک برای مبلغ + کارمزد کافی نیست.",show_alert=True); return
         target_user=session.get(User,target.user_id)
@@ -11037,7 +11039,7 @@ async def attack_command(update, context):
         target = get_or_create_user(session, target_tg)
         left = seconds_left(attacker.last_attack_at, ATTACK_COOLDOWN_SECONDS)
         if left:
-            await msg.reply_text(f"⏳ حمله بعدی رو {format_duration(left)} دیگه می‌تونی انجام بدی.", **reply_kwargs(msg))
+            await msg.reply_text(f"⛄ نیروهات زیر برف موندن! {format_duration(left)} دیگه می‌تونی دوباره حمله کنی.", **reply_kwargs(msg))
             return
         if vip_attack_shielded(target):
             attacker.last_attack_at = now_utc()
@@ -11166,7 +11168,7 @@ async def transfer_command(update, context):
             return
         left = seconds_left(sender.last_transfer_at, TRANSFER_COOLDOWN)
         if left:
-            await update.message.reply_text(f"⏳ انتقال بعدی را {format_duration(left)} دیگر می‌توانی انجام بدهی.", **reply_kwargs(update.message))
+            await update.message.reply_text(f"🛷 سورتمه‌ی انتقال هنوز برنگشته! {format_duration(left)} دیگه می‌رسه.", **reply_kwargs(update.message))
             return
         settle_fox_production(sender)
         if sender.fox_points < amount:
@@ -11206,7 +11208,7 @@ async def transfer_button(update, context):
             await q.answer("انتقال از سطح 2 باز می‌شود.", show_alert=True); return
         left = seconds_left(sender.last_transfer_at, TRANSFER_COOLDOWN)
         if left:
-            await q.answer(f"⏳ {format_duration(left)} تا انتقال بعدی.", show_alert=True); return
+            await q.answer(f"🛷 سورتمه {format_duration(left)} دیگه برمی‌گرده.", show_alert=True); return
         settle_fox_production(sender)
         if sender.fox_points < amount:
             await q.answer("روب‌پوینت کافی نیست.", show_alert=True); return
@@ -11261,7 +11263,7 @@ async def claim_points(update, context):
         if user.last_claim_at is not None:
             elapsed = (now - aware(user.last_claim_at)).total_seconds()
             if elapsed < CLAIM_COOLDOWN_SECONDS:
-                await update.message.reply_text(f"⏳ هنوز زوده! {format_duration(CLAIM_COOLDOWN_SECONDS - elapsed)} دیگه.", **reply_kwargs(update.message))
+                await update.message.reply_text(f"❄️ هنوز زیر برفی! {format_duration(CLAIM_COOLDOWN_SECONDS - elapsed)} دیگه یخت آب می‌شه و دوباره می‌تونی بگیری.", **reply_kwargs(update.message))
                 return
         earned = random.randint(CLAIM_POINTS_MIN, CLAIM_POINTS_MAX)
         user.points += earned
@@ -13472,7 +13474,7 @@ async def marriage_callback(update, context):
         else: return await q.answer()
         m=session.get(RubyMarriage,mid)
         if not m or m.status!='active' or not marriage_is_member(m,uid): return await q.answer('این ازدواج دیگر فعال نیست.',show_alert=True)
-        if action=='noop': return await q.answer(f'⏳ {format_duration(marriage_relation_left(m))} تا رابطه بعدی.',show_alert=True)
+        if action=='noop': return await q.answer(f'❄️ {format_duration(marriage_relation_left(m))} تا رابطه بعدی.',show_alert=True)
         if action=='kiss':
             msg,_err,spouse=await marriage_do_action(session,context,user,m,'بوسه')
             if _err: return await q.answer(_err,show_alert=True)
@@ -13574,7 +13576,7 @@ async def marriage_callback(update, context):
             if not baby: return await q.answer('نینی روباه هنوز متولد نشده.',show_alert=True)
             if uid != m.female_id: return await q.answer('⛔ فقط مادر نینی می‌تواند بهش شیر بدهد.',show_alert=True)
             remaining = seconds_left(baby.last_milk_at, BABY_MILK_COOLDOWN_SECONDS)
-            if remaining: return await q.answer(f'⏳ شیر بعدی: {format_duration(remaining)} دیگر.',show_alert=True)
+            if remaining: return await q.answer(f'🍼❄️ شیر داره گرم می‌شه: {format_duration(remaining)} دیگر.',show_alert=True)
             baby_settle(session,baby)
             cap=int(baby.belly_capacity or 1)
             baby.belly=cap
@@ -14200,7 +14202,7 @@ async def handle_friend_text(update,context):
             await update.message.reply_text('❌ دوستی پیدا نشد.',**reply_kwargs(update.message)); return True
         left=friend_action_left(fs,owner)
         if left:
-            await update.message.reply_text(f'⏳ برای این دوست {format_duration(left)} دیگه صبر کن.',**reply_kwargs(update.message)); return True
+            await update.message.reply_text(f'❄️ دوستت هنوز توی برفه؛ {format_duration(left)} دیگه صبر کن.',**reply_kwargs(update.message)); return True
         if action['type']=='points':
             amount=parse_amount(text)
             if amount<=0 or (me.fox_points or 0)<amount: raise ValueError
@@ -17020,7 +17022,7 @@ async def post_init(application):
         return
     try:
         await application.bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(text="مینی اپ", web_app=WebAppInfo(url=url))
+            menu_button=MenuButtonWebApp(text="🎄 مینی اپ", web_app=WebAppInfo(url=url))
         )
         await application.bot.delete_my_commands()
         await application.bot.delete_my_commands(scope=BotCommandScopeAllPrivateChats())
