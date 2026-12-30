@@ -17,7 +17,7 @@ from telegram import InlineKeyboardButton as _TelegramInlineKeyboardButton, Inli
 from telegram.error import RetryAfter, Forbidden, BadRequest, TimedOut, NetworkError, Conflict
 from telegram.ext import (
     ApplicationBuilder, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ChatMemberHandler,
-    ContextTypes, MessageHandler, filters, ExtBot
+    ContextTypes, MessageHandler, filters, ExtBot, TypeHandler
 )
 from winter import install_winter_theme
 install_winter_theme()
@@ -464,14 +464,12 @@ async def petname_command(update, context):
 
 async def pet_rename_text_handler(update, context):
     if not context.user_data.get('pet_rename_wait'):
-        if re.fullmatch(r"/?(?:پت|پتم|پت\s+من|پت‌ها|حیوان|حیوون)(?:@\w+)?", (update.effective_message.text or '').strip()):
-            await pet_command(update, context)
         return
     context.user_data.pop('pet_rename_wait', None)
     name = (update.effective_message.text or '').strip()
     if not name or len(name) > 12:
         await update.effective_message.reply_text('⛔ اسم باید بین ۱ تا ۱۲ حرف باشد. دوباره «پت» را باز کن و تغییر اسم را بزن.')
-        return
+        raise ApplicationHandlerStop
     context.user_data['pet_rename_pending'] = name
     try: await update.effective_message.delete()   # پیام اسم پاک می‌شه تا همه‌چیز داخل پنل بمونه
     except Exception: pass
@@ -493,10 +491,13 @@ async def pet_rename_text_handler(update, context):
             await update.effective_message.reply_text(text, reply_markup=kb)
     finally:
         session.close()
+    raise ApplicationHandlerStop
 
 
 async def pet_hunger_reminder_job(context):
     """یادآوری خصوصی با کول‌داون؛ خطای ارسال برای کاربر مسدودکننده نادیده گرفته می‌شود."""
+    if bot_is_off():
+        return
     session = get_session()
     now = int(time.time())
     try:
@@ -4263,7 +4264,7 @@ async def ruby_create_table(update,context):
             t=session.get(RubyTable,tid)
             t.status='active'
             if key=='cz_rabbit':
-                t.state=json.dumps({"phase":"plant","paws":{},"revealed":[],"turn_started_at":now_utc().isoformat(),"turn_token":f"{t.id}-{ids[0]}-{int(now_utc().timestamp()*1000)}"})
+                t.state=json.dumps({"phase":"plant","paws":{},"revealed":[],"turn_started_at":now_utc().isoformat(),"turn_token":f"{t.id}-{owner_id}-{int(now_utc().timestamp()*1000)}"})
             session.commit()
         finally: session.close()
         if key=='cz_bomb':
@@ -7658,6 +7659,8 @@ def schedule_all_injured_fox_jobs(application):
 
 
 async def post_injured_fox_job(context):
+    if bot_is_off():
+        return
     chat_id = context.job.chat_id
     if is_feature_disabled(chat_id, 'injured_fox'):
         return
@@ -7845,6 +7848,8 @@ async def owl_edit_panel(bot, chat_id, message_id, text):
 
 
 async def post_owl_job(context):
+    if bot_is_off():
+        return
     chat_id = context.job.chat_id
     if is_feature_disabled(chat_id, 'owl'):
         return
@@ -9450,6 +9455,16 @@ async def points_flow_gate(update, context):
         **reply_kwargs(update.message)
     )
     raise ApplicationHandlerStop
+
+
+async def sick_then_purchase_gate(update, context):
+    """هر دو گیت در یک هندلر؛ چون در هر گروه PTB فقط یک هندلر اجرا می‌شود."""
+    await fox_sick_gate_message(update, context)
+    msg = update.message
+    # متن‌های داخل گپ نباید به‌خاطر خریدِ نیمه‌کاره بلوکه شوند
+    if msg and msg.text and msg.chat.type != "private":
+        return
+    await purchase_flow_gate(update, context)
 
 
 async def purchase_flow_gate(update, context):
@@ -11194,6 +11209,9 @@ async def transfer_button(update, context):
     if q.from_user.id != sender_id:
         await q.answer("⛔ این انتقال برای کاربر دیگری است.", show_alert=True)
         return
+    if amount <= 0 or sender_id == receiver_id:
+        await q.answer("❌ انتقال نامعتبر است.", show_alert=True)
+        return
     session = get_session()
     try:
         sender = session.get(User, sender_id)
@@ -11471,8 +11489,88 @@ async def send_backup_to_admins(context, caption="📦 بکاپ خودکار ر�
 async def daily_backup_job(context):
     await send_backup_to_admins(context)
 
+# ---------- خاموش/روشن کردن کل ربات (فقط پشتیبانی) ----------
+_BOT_POWER_SCOPE = "bot:power_off"   # توی دیتابیس می‌ماند تا با ری‌استارت هم حفظ شود
+_bot_off_cache = None
+BOT_OFF_TEXT = "🔧 ربات موقتاً خاموشه. بعداً دوباره امتحان کن."
+
+
+def bot_is_off():
+    global _bot_off_cache
+    if _bot_off_cache is None:
+        session = get_session()
+        try:
+            row = session.query(MediaRotation).filter(MediaRotation.scope == _BOT_POWER_SCOPE).first()
+            _bot_off_cache = bool(row and row.played == "1")
+        finally:
+            session.close()
+    return _bot_off_cache
+
+
+def set_bot_off(off):
+    global _bot_off_cache
+    session = get_session()
+    try:
+        row = session.query(MediaRotation).filter(MediaRotation.scope == _BOT_POWER_SCOPE).first()
+        value = "1" if off else "0"
+        if row:
+            row.played = value; row.updated_at = now_utc()
+        else:
+            session.add(MediaRotation(scope=_BOT_POWER_SCOPE, played=value))
+        session.commit()
+        _bot_off_cache = bool(off)
+    finally:
+        session.close()
+
+
+async def bot_power_gate(update, context):
+    """وقتی ربات خاموش است، جلوی همه به‌جز پشتیبانی را می‌گیرد."""
+    if not bot_is_off():
+        return
+    user = update.effective_user
+    if not user or user.id in ADMIN_IDS or update.my_chat_member:
+        return
+    msg = update.message
+    if msg and msg.successful_payment:   # پولِ پرداخت‌شده نباید گم شود
+        return
+    try:
+        if update.pre_checkout_query:
+            await update.pre_checkout_query.answer(ok=False, error_message=BOT_OFF_TEXT)
+        elif update.callback_query:
+            await update.callback_query.answer(BOT_OFF_TEXT, show_alert=True)
+        elif msg and (msg.chat.type == "private" or (msg.text or "").startswith("/")):
+            await msg.reply_text(BOT_OFF_TEXT)
+    except Exception:
+        logger.debug("bot-off notice failed", exc_info=True)
+    raise ApplicationHandlerStop
+
+
+async def bot_power_callback(update, context):
+    q = update.callback_query
+    if not admin_only(q.from_user.id):
+        await q.answer("دسترسی نداری.", show_alert=True); return
+    action = q.data.split(":")[1]
+    if action == "ask":
+        await q.answer()
+        await q.message.reply_text("⚠️ ربات برای همه (به‌جز پشتیبانی) خاموش بشه؟", reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ بله، خاموش کن", callback_data="botpower:off"),
+            InlineKeyboardButton("❌ لغو", callback_data="botpower:cancel"),
+        ]]))
+        return
+    if action == "cancel":
+        await q.answer("لغو شد.")
+        await q.message.edit_text("لغو شد.")
+        return
+    set_bot_off(action == "off")
+    await q.answer("انجام شد.")
+    await q.message.edit_text("🔴 ربات خاموش شد." if action == "off" else "🟢 ربات روشن شد.", reply_markup=admin_main_keyboard())
+
+
 def admin_main_keyboard():
+    power = (InlineKeyboardButton("🟢 روشن کردن ربات", callback_data="botpower:on", style="success") if bot_is_off()
+             else InlineKeyboardButton("🔴 خاموش کردن ربات", callback_data="botpower:ask", style="danger"))
     return InlineKeyboardMarkup([
+        [power],
         [InlineKeyboardButton("📊 آمار کلی", callback_data="admin:stats")],
         [InlineKeyboardButton("👥 تعداد کاربران", callback_data="admin:users")],
         [InlineKeyboardButton("📣 پیام همگانی", callback_data="admin:broadcast")],
@@ -18183,6 +18281,8 @@ async def gw_send_captcha(update, session, g, entry):
 # ======================================================================
 async def gw_leave_check_job(context):
     """هر دقیقه چند شرکت‌کننده‌ی فعال رو چک می‌کنه؛ اگه از کانال‌ها لفت داده باشه تیکتش حذف می‌شه."""
+    if bot_is_off():
+        return
     try:
         session = get_session()
         try:
@@ -18237,6 +18337,8 @@ async def gw_apply_check_result(bot, eid, left_now):
 
 
 async def gw_draw_job(context):
+    if bot_is_off():
+        return
     try:
         session = get_session()
         try:
@@ -18545,6 +18647,8 @@ def main():
     if app.job_queue is None:
         raise RuntimeError("JobQueue is unavailable. Install python-telegram-bot[job-queue].")
     app.add_error_handler(on_error)
+    app.add_handler(TypeHandler(Update, bot_power_gate), group=-100)
+    app.add_handler(CallbackQueryHandler(bot_power_callback, pattern=r"^botpower:(?:ask|on|off|cancel)$"))
     selfbot.register(app, ADMIN_IDS)
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.ChatType.PRIVATE & filters.Regex(SERVER_CAL_RE), server_calendar_handler), group=-12)
     app.add_handler(MessageHandler(
@@ -18569,7 +18673,7 @@ def main():
     app.add_handler(CommandHandler("fox",fox_command))
     app.add_handler(CommandHandler(["pet","pets"],pet_command))
     app.add_handler(CommandHandler("petname",petname_command))
-    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, pet_rename_text_handler), group=1)
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, pet_rename_text_handler), group=-4)
     app.add_handler(MessageHandler(filters.Regex(r"^/?(?:پت|پتم|پت\s+من|پت‌ها|حیوان|حیوون)(?:@\w+)?$"), pet_command), group=1)
     app.add_handler(CommandHandler("account_recovery", recovery_command))
     app.add_handler(CommandHandler("giveaway", giveaway_command))
@@ -18672,14 +18776,13 @@ def main():
     app.add_handler(CallbackQueryHandler(football_predict_save_button,pattern=r"^fbpred:ok:\d+:(home|draw|away):(\d{1,2}|x):(\d{1,2}|x)$"))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, football_score_text_handler), group=-3)
     # دستورهای فارسی با MessageHandler ثبت می‌شوند؛ CommandHandler آن‌ها را رد می‌کند.
-    app.add_handler(MessageHandler(filters.Regex(r"^/(?:روباه|روبی|روباهیو|شکار|یخچال|کارخونه(?:\s+روبی)?|روبام|روباش|لیدربرد|گردونه|چرخ|بازی(?:\s+روبی)?|کازینو(?:\s+روبی)?|شهر(?:\s+روبی)?|مارکت(?:\s+روبی)?|شهردار(?:\s+روبی)?|دوست(?:\s+روبی)?|فرند(?:\s+روب)?|قاچاق(?:\s+روبی|\s+روباهیو)?|زندان(?:\s+روبی|\s+روباهیو)?)(?:@\w+)?$") | filters.Regex(r"^/انتقال(?:@\w+)?(?:\s+روب\s+پوینت)?\s+[0-9,]+$"), persian_slash_router), group=1)
+    app.add_handler(MessageHandler(filters.Regex(r"^/(?:روباه|روبی|روباهیو|شکار|یخچال|کارخونه(?:\s+روبی)?|روبام|روباش|لیدربرد|گردونه|چرخ|بازی(?:\s+روبی)?|کازینو(?:\s+روبی)?|شهر(?:\s+روبی)?|مارکت(?:\s+روبی)?|شهردار(?:\s+روبی)?|دوست(?:\s+روبی)?|فرند(?:\s+روب)?|قاچاق(?:\s+روبی|\s+روباهیو)?|زندان(?:\s+روبی|\s+روباهیو)?|روباه\s+روباه|رفرال|زیرمجموعه(?:\s+گیری)?|پرچم|بازیابی(?:\s+اکانت)?|قرعه(?:‌|\s)?کشی)(?:@\w+)?$") | filters.Regex(r"^/انتقال(?:@\w+)?(?:\s+روب\s+پوینت)?\s+[0-9,]+$"), persian_slash_router), group=1)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.User(user_id=list(ADMIN_IDS)),admin_message_router),group=0)
     app.add_handler(MessageHandler(filters.ALL,ban_gate),group=-10)
-    app.add_handler(MessageHandler(filters.TEXT,fox_sick_gate_message),group=-9)
+    app.add_handler(MessageHandler(filters.ALL,sick_then_purchase_gate),group=-9)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,sick_rx_text),group=-8)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.User(user_id=list(ADMIN_IDS)),admin_make_sick_command),group=-6)
     app.add_handler(CallbackQueryHandler(casino_disabled_gate,pattern=r"^(?:rg:cz_|csetup:[a-z]+:cz_|csetup:setcount:cz_|rcreate:cz_|rdicebet:|rjoin:)"),group=-8)
-    app.add_handler(MessageHandler(filters.ALL,purchase_flow_gate),group=-9)
     app.add_handler(MessageHandler(filters.Regex(rf"^{re.escape(CLAIM_KEYWORD)}$"),claim_points),group=1)
     app.add_handler(ChatMemberHandler(bot_joined_group, ChatMemberHandler.MY_CHAT_MEMBER), group=-2)
     app.add_handler(MessageHandler(filters.ALL & filters.ChatType.GROUPS, register_group_chat), group=-1)
